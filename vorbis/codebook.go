@@ -19,7 +19,16 @@ func (c *codebook) ReadFrom(r *bitReader) error {
 	}
 	c.dimensions = r.Read32(16)
 	numEntries := r.Read32(24)
-	entries := newHuffmanBuilder(numEntries*2 - 2)
+	if numEntries == 0 {
+		return errors.New("vorbis: decoding error")
+	}
+	// A Huffman tree for n entries needs 2n-2 slots, but a single-entry
+	// codebook still needs room for its one leaf.
+	builderSize := numEntries*2 - 2
+	if builderSize < 2 {
+		builderSize = 2
+	}
+	entries := newHuffmanBuilder(builderSize)
 	ordered := r.ReadBool()
 	if !ordered {
 		sparse := r.ReadBool()
@@ -32,7 +41,13 @@ func (c *codebook) ReadFrom(r *bitReader) error {
 		currentEntry := uint32(0)
 		currentLength := r.Read8(5) + 1
 		for currentEntry < numEntries {
+			if currentLength > 32 {
+				return errors.New("vorbis: decoding error")
+			}
 			num := r.Read32(ilog(int(numEntries - currentEntry)))
+			if num > numEntries-currentEntry {
+				return errors.New("vorbis: decoding error")
+			}
 			for i := currentEntry; i < currentEntry+num; i++ {
 				entries.Put(i, currentLength)
 			}
@@ -47,6 +62,11 @@ func (c *codebook) ReadFrom(r *bitReader) error {
 		return nil
 	}
 	if lookupType > 2 {
+		return errors.New("vorbis: decoding error")
+	}
+	if c.dimensions == 0 || numEntries > ^uint32(0)/c.dimensions {
+		// The values table has numEntries*dimensions elements; reject
+		// dimensions that would make that product wrap around.
 		return errors.New("vorbis: decoding error")
 	}
 	minimumValue := float32Unpack(r.Read32(32))
@@ -67,14 +87,16 @@ func (c *codebook) ReadFrom(r *bitReader) error {
 		index := entry * int(c.dimensions)
 		if lookupType == 1 {
 			last := float32(0)
-			indexDivisor := 1
+			// Divide entry by len(multiplicands) each step instead of
+			// multiplying a divisor, which overflows for large dimensions.
+			remaining := entry
 			for i := 0; i < int(c.dimensions); i++ {
-				multiplicandOffset := (entry / indexDivisor) % len(multiplicands)
+				multiplicandOffset := remaining % len(multiplicands)
+				remaining /= len(multiplicands)
 				c.values[index+i] = float32(multiplicands[multiplicandOffset])*deltaValue + minimumValue + last
 				if sequenceP {
 					last = c.values[index+i]
 				}
-				indexDivisor *= len(multiplicands)
 			}
 		} else if lookupType == 2 {
 			last := float32(0)

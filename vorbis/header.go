@@ -31,6 +31,17 @@ func (d *Decoder) readIdentificationHeader(h []byte) error {
 	if h[22]&1 == 0 {
 		return errors.New("vorbis: decoding error")
 	}
+	// The Vorbis I specification (section 4.2.2) allows block sizes from
+	// 64 to 8192 with blocksize_0 <= blocksize_1, and requires at least
+	// one channel and a sample rate above 0.
+	switch {
+	case d.channels == 0:
+		return errors.New("vorbis: invalid identification header: 0 channels")
+	case d.sampleRate == 0:
+		return errors.New("vorbis: invalid identification header: sample rate 0")
+	case d.blocksize[0] < 64 || d.blocksize[0] > d.blocksize[1] || d.blocksize[1] > 8192:
+		return fmt.Errorf("vorbis: invalid identification header: block sizes %d and %d, expected 64 <= blocksize_0 <= blocksize_1 <= 8192", d.blocksize[0], d.blocksize[1])
+	}
 	return nil
 }
 

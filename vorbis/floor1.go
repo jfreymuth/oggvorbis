@@ -81,13 +81,20 @@ func (f *floor1) Decode(r *bitReader, books []codebook, n uint32) interface{} {
 		csub := (uint32(1) << cbits) - 1
 		cval := uint32(0)
 		if cbits > 0 {
-			cval = books[class.masterbook].DecodeScalar(r)
+			var ok bool
+			if cval, ok = books[class.masterbook].DecodeScalar(r); !ok {
+				return nil
+			}
 		}
 		for j := 0; j < int(cdim); j++ {
 			book := class.subclassBooks[cval&csub]
 			cval >>= cbits
 			if book != 0xFF {
-				y = append(y, books[book].DecodeScalar(r))
+				v, ok := books[book].DecodeScalar(r)
+				if !ok {
+					return nil
+				}
+				y = append(y, v)
 			} else {
 				y = append(y, 0)
 			}

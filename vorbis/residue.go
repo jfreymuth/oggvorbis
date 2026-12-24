@@ -85,7 +85,10 @@ func (x *residue) Decode(r *bitReader, doNotDecode []bool, n uint32, books []cod
 			if pass == 0 {
 				for j := uint32(0); j < ch; j++ {
 					if !doNotDecode[j] {
-						temp := classbook.DecodeScalar(r)
+						temp, ok := classbook.DecodeScalar(r)
+						if !ok {
+							return
+						}
 						for i := classWordsPerCodeword; i > 0; i-- {
 							classifications[j*cs+(i-1)+partitionCount] = temp % uint32(x.classifications)
 							temp /= uint32(x.classifications)
@@ -105,7 +108,10 @@ func (x *residue) Decode(r *bitReader, doNotDecode []bool, n uint32, books []cod
 							case 0:
 								step := x.partitionSize / book.dimensions
 								for i := uint32(0); i < step; i++ {
-									tmp := book.DecodeVector(r)
+									tmp, ok := book.DecodeVector(r)
+									if !ok {
+										return
+									}
 									for k := range tmp {
 										out[j][offset+i+uint32(k)*step] += tmp[k]
 									}
@@ -113,7 +119,10 @@ func (x *residue) Decode(r *bitReader, doNotDecode []bool, n uint32, books []cod
 							case 1:
 								var i uint32
 								for i < x.partitionSize {
-									tmp := book.DecodeVector(r)
+									tmp, ok := book.DecodeVector(r)
+									if !ok {
+										return
+									}
 									for k := range tmp {
 										out[j][offset+i] += tmp[k]
 										i++
@@ -123,7 +132,10 @@ func (x *residue) Decode(r *bitReader, doNotDecode []bool, n uint32, books []cod
 								var i uint32
 								ch := uint32(len(out))
 								for i < x.partitionSize {
-									tmp := book.DecodeVector(r)
+									tmp, ok := book.DecodeVector(r)
+									if !ok {
+										return
+									}
 									for k := range tmp {
 										out[(offset+i)%ch][(offset+i)/ch] += tmp[k]
 										i++

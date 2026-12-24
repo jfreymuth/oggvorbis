@@ -89,13 +89,17 @@ func (c *codebook) ReadFrom(r *bitReader) error {
 	return nil
 }
 
-func (c *codebook) DecodeScalar(r *bitReader) uint32 {
+func (c *codebook) DecodeScalar(r *bitReader) (uint32, bool) {
 	return c.entries.Lookup(r)
 }
 
-func (c *codebook) DecodeVector(r *bitReader) []float32 {
-	index := c.entries.Lookup(r) * c.dimensions
-	return c.values[index : index+c.dimensions]
+func (c *codebook) DecodeVector(r *bitReader) ([]float32, bool) {
+	entry, ok := c.entries.Lookup(r)
+	if !ok {
+		return nil, false
+	}
+	index := entry * c.dimensions
+	return c.values[index : index+c.dimensions], true
 }
 
 func ilog(x int) uint {

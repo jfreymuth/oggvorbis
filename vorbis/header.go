@@ -3,6 +3,7 @@ package vorbis
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 )
 
 const (
@@ -46,8 +47,13 @@ func (d *Decoder) readCommentHeader(h []byte) error {
 	d.Vendor = string(h[:vendorLen])
 	h = h[vendorLen:]
 	numComments := int(le.Uint32(h))
-	d.Comments = make([]string, numComments)
 	h = h[4:]
+	// Each comment starts with a 4 byte length, so the count cannot be
+	// larger than the bytes left divided by 4.
+	if numComments < 0 || numComments > len(h)/4 {
+		return fmt.Errorf("vorbis: invalid comment header: %d comments, but %d bytes left", uint32(numComments), len(h))
+	}
+	d.Comments = make([]string, numComments)
 	for i := 0; i < numComments; i++ {
 		commentLen := le.Uint32(h)
 		h = h[4:]

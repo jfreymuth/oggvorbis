@@ -181,15 +181,13 @@ end:
 }
 
 func (r *Reader) fillBuffer() error {
-	n, err := r.read(r.originalBuffer)
-	r.buffer = r.originalBuffer[:n]
-	if err != nil {
-		return err
+	for {
+		n, err := r.read(r.originalBuffer)
+		r.buffer = r.originalBuffer[:n]
+		if err != nil || n != 0 {
+			return err
+		}
 	}
-	if n == 0 {
-		return r.fillBuffer()
-	}
-	return nil
 }
 
 func (r *Reader) read(p []float32) (int, error) {

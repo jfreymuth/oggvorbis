@@ -1,5 +1,7 @@
 package vorbis
 
+import "errors"
+
 type huffmanCode struct {
 	tree  []uint32
 	table [256]uint32 // (value<<4)|length, 0 = fallback to tree
@@ -33,6 +35,9 @@ func (h *huffmanCode) Lookup(r *bitReader) (uint32, bool) {
 type huffmanBuilder struct {
 	tree      []uint32
 	minLength []uint8
+	used      int    // number of entries put into the tree
+	space     uint64 // sum of 2^(32-length) over the entries put, 1<<32 for a complete tree
+	failed    bool   // an entry did not fit into the tree
 }
 
 func newHuffmanBuilder(size uint32) *huffmanBuilder {
@@ -43,11 +48,15 @@ func newHuffmanBuilder(size uint32) *huffmanBuilder {
 }
 
 func (t *huffmanBuilder) Put(entry uint32, length uint8) {
-	t.put(0, entry, length-1)
+	t.used++
+	t.space += 1 << (32 - length)
+	if !t.put(0, entry, length-1) {
+		t.failed = true
+	}
 }
 
 func (t *huffmanBuilder) put(index, entry uint32, length uint8) bool {
-	if length < t.minLength[index/2] {
+	if int(index) >= len(t.tree) || length < t.minLength[index/2] {
 		return false
 	}
 	if length == 0 {
@@ -84,13 +93,23 @@ func (t *huffmanBuilder) put(index, entry uint32, length uint8) bool {
 }
 
 func (t *huffmanBuilder) findEmpty(index uint32) uint32 {
-	for t.tree[index] != 0 {
+	for int(index) < len(t.tree) && t.tree[index] != 0 {
 		index += 2
 	}
 	return index
 }
 
-func (t *huffmanBuilder) build() *huffmanCode {
+// build returns an error if the codeword lengths do not describe a complete
+// tree. The Vorbis I specification (section 3.2.1 and errata 20150226)
+// allows two exceptions: a codebook without used entries, and a codebook
+// with one used entry of length 1, which reads one bit of any value.
+func (t *huffmanBuilder) build() (*huffmanCode, error) {
+	switch {
+	case t.used == 1 && !t.failed && t.space == 1<<31:
+		t.tree[1] = t.tree[0]
+	case t.failed || t.used > 0 && t.space != 1<<32:
+		return nil, errors.New("vorbis: invalid codebook: codeword lengths do not form a complete Huffman tree")
+	}
 	h := &huffmanCode{tree: t.tree}
 	for bits := 0; bits < 256; bits++ {
 		i := uint32(0)
@@ -109,5 +128,5 @@ func (t *huffmanBuilder) build() *huffmanCode {
 			i = next
 		}
 	}
-	return h
+	return h, nil
 }

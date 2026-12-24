@@ -40,7 +40,10 @@ func (c *codebook) ReadFrom(r *bitReader) error {
 			currentLength++
 		}
 	}
-	c.entries = entries.build()
+	var err error
+	if c.entries, err = entries.build(); err != nil {
+		return err
+	}
 
 	lookupType := r.Read8(4)
 	if lookupType == 0 {

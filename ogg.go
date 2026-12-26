@@ -31,7 +31,7 @@ func (r *oggReader) NextPacket() ([]byte, error) {
 		}
 		r.ready = true
 	}
-	if r.packetIndex == r.currentPage.packetCount {
+	for r.packetIndex == r.currentPage.packetCount {
 		rest := r.currentPage.packets[r.currentPage.packetCount]
 		if r.currentPage.AbsoluteGranulePosition != -1 {
 			r.lastPagePosition = r.currentPage.AbsoluteGranulePosition
@@ -44,7 +44,6 @@ func (r *oggReader) NextPacket() ([]byte, error) {
 			r.currentPage.packets[0] = append(rest, r.currentPage.packets[0]...)
 		}
 		r.packetIndex = 0
-		return r.NextPacket()
 	}
 	packet := r.currentPage.packets[r.packetIndex]
 	r.packetIndex++

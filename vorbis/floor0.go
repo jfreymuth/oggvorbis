@@ -42,7 +42,10 @@ func (f *floor0) Decode(r *bitReader, books []codebook, n uint32) interface{} {
 	i := 0
 	last := float32(0)
 	for {
-		tempVector := book.DecodeVector(r)
+		tempVector, ok := book.DecodeVector(r)
+		if !ok {
+			return nil
+		}
 		for _, c := range tempVector {
 			coefficients[i] = c + last
 			i++

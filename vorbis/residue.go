@@ -1,6 +1,9 @@
 package vorbis
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 type residue struct {
 	residueType     uint16
@@ -12,7 +15,30 @@ type residue struct {
 	books           [][8]int16
 }
 
-func (x *residue) ReadFrom(r *bitReader) error {
+// checkBook returns an error if a residue cannot use codebook book. A
+// pass book must also have a value mapping.
+func checkBook(books []codebook, book uint8, pass bool) error {
+	role := "classbook"
+	if pass {
+		role = "pass book"
+	}
+	switch {
+	case int(book) >= len(books):
+		return fmt.Errorf("vorbis: invalid residue: %s %d does not exist", role, book)
+	case books[book].dimensions == 0:
+		return fmt.Errorf("vorbis: invalid residue: %s %d has 0 dimensions", role, book)
+	case pass && books[book].values == nil:
+		return fmt.Errorf("vorbis: invalid residue: %s %d has no value mapping", role, book)
+	}
+	return nil
+}
+
+// ReadFrom reads a residue header. The Vorbis I specification (section
+// 8.6.1) requires that every book exists and that the books of the passes
+// have a value mapping. The decode loops advance by the dimensions of each
+// book, so a book with 0 dimensions is rejected too, as libvorbis does
+// for the classbook.
+func (x *residue) ReadFrom(r *bitReader, books []codebook) error {
 	x.residueType = r.Read16(16)
 	if x.residueType > 2 {
 		return errors.New("vorbis: decoding error")
@@ -22,6 +48,9 @@ func (x *residue) ReadFrom(r *bitReader) error {
 	x.partitionSize = r.Read32(24) + 1
 	x.classifications = r.Read8(6) + 1
 	x.classbook = r.Read8(8)
+	if err := checkBook(books, x.classbook, false); err != nil {
+		return err
+	}
 	x.cascade = make([]uint8, x.classifications)
 	for i := range x.cascade {
 		highBits := uint8(0)
@@ -36,7 +65,11 @@ func (x *residue) ReadFrom(r *bitReader) error {
 	for i := range x.books {
 		for j := 0; j < 8; j++ {
 			if x.cascade[i]&(1<<uint(j)) != 0 {
-				x.books[i][j] = int16(r.Read8(8))
+				book := r.Read8(8)
+				if err := checkBook(books, book, true); err != nil {
+					return err
+				}
+				x.books[i][j] = int16(book)
 			} else {
 				x.books[i][j] = -1
 			}
@@ -85,7 +118,10 @@ func (x *residue) Decode(r *bitReader, doNotDecode []bool, n uint32, books []cod
 			if pass == 0 {
 				for j := uint32(0); j < ch; j++ {
 					if !doNotDecode[j] {
-						temp := classbook.DecodeScalar(r)
+						temp, ok := classbook.DecodeScalar(r)
+						if !ok {
+							return
+						}
 						for i := classWordsPerCodeword; i > 0; i-- {
 							classifications[j*cs+(i-1)+partitionCount] = temp % uint32(x.classifications)
 							temp /= uint32(x.classifications)
@@ -105,7 +141,10 @@ func (x *residue) Decode(r *bitReader, doNotDecode []bool, n uint32, books []cod
 							case 0:
 								step := x.partitionSize / book.dimensions
 								for i := uint32(0); i < step; i++ {
-									tmp := book.DecodeVector(r)
+									tmp, ok := book.DecodeVector(r)
+									if !ok {
+										return
+									}
 									for k := range tmp {
 										out[j][offset+i+uint32(k)*step] += tmp[k]
 									}
@@ -113,7 +152,10 @@ func (x *residue) Decode(r *bitReader, doNotDecode []bool, n uint32, books []cod
 							case 1:
 								var i uint32
 								for i < x.partitionSize {
-									tmp := book.DecodeVector(r)
+									tmp, ok := book.DecodeVector(r)
+									if !ok {
+										return
+									}
 									for k := range tmp {
 										out[j][offset+i] += tmp[k]
 										i++
@@ -123,7 +165,10 @@ func (x *residue) Decode(r *bitReader, doNotDecode []bool, n uint32, books []cod
 								var i uint32
 								ch := uint32(len(out))
 								for i < x.partitionSize {
-									tmp := book.DecodeVector(r)
+									tmp, ok := book.DecodeVector(r)
+									if !ok {
+										return
+									}
 									for k := range tmp {
 										out[(offset+i)%ch][(offset+i)/ch] += tmp[k]
 										i++

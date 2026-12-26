@@ -68,7 +68,7 @@ func (d *Decoder) readSetupHeader(header []byte) error {
 	// RESIDUES
 	d.residues = make([]residue, r.Read8(6)+1)
 	for i := range d.residues {
-		err := d.residues[i].ReadFrom(r)
+		err := d.residues[i].ReadFrom(r, d.codebooks)
 		if err != nil {
 			return err
 		}

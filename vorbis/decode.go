@@ -12,7 +12,10 @@ func (d *Decoder) decodePacket(r *bitReader, out []float32) ([]float32, error) {
 	if r.ReadBool() {
 		return nil, errors.New("vorbis: decoding error")
 	}
-	modeNumber := r.Read8(ilog(len(d.modes) - 1))
+	modeNumber := int(r.Read8(ilog(len(d.modes) - 1)))
+	if modeNumber >= len(d.modes) {
+		return nil, errors.New("vorbis: invalid mode number")
+	}
 	mode := d.modes[modeNumber]
 	// decode window type
 	blocktype := mode.blockflag

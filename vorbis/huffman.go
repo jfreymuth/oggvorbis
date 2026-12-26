@@ -100,9 +100,10 @@ func (t *huffmanBuilder) findEmpty(index uint32) uint32 {
 }
 
 // build returns an error if the codeword lengths do not describe a complete
-// tree. The Vorbis I specification (section 3.2.1 and errata 20150226)
-// allows two exceptions: a codebook without used entries, and a codebook
-// with one used entry of length 1, which reads one bit of any value.
+// tree (Vorbis I specification, section 3.2.1). There are two exceptions.
+// Errata 20150226 allows a codebook with one used entry of length 1, which
+// reads one bit of any value. A codebook without used entries is accepted
+// because libvorbis accepts it.
 func (t *huffmanBuilder) build() (*huffmanCode, error) {
 	switch {
 	case t.used == 1 && !t.failed && t.space == 1<<31:

@@ -85,6 +85,16 @@ decode:
 	}
 }
 
+func TestDecodePacketInvalidMode(t *testing.T) {
+	var dec Decoder
+	dec.modes = make([]mode, 3)
+	// First bit clear (not a decode error), then mode number 3 in two bits.
+	r := newBitReader([]byte{0x06})
+	if _, err := dec.decodePacket(r, nil); err == nil {
+		t.Fatal("decodePacket accepted a mode number outside the mode table")
+	}
+}
+
 func equal(a, b, tolerance float32) bool {
 	return (a > b && a-b < tolerance) || b-a < tolerance
 }

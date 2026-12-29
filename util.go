@@ -24,26 +24,11 @@ func ReadAll(in io.Reader) ([]float32, *Format, error) {
 		Channels:   r.Channels(),
 		Bitrate:    r.Bitrate(),
 	}
-	if r.Length() > 0 {
-		result := make([]float32, (r.Length()-r.Position())*int64(r.Channels()))
-		read := 0
-
-		for {
-			n, err := r.Read(result[read:])
-			read += n
-			if err != nil || read == len(result) {
-				if err == io.EOF {
-					err = nil
-				}
-				return result[:read], format, err
-			}
-			if n == 0 {
-				return result[:read], format, io.ErrNoProgress
-			}
-		}
+	var result []float32
+	if r.Length() > r.Position() {
+		result = make([]float32, 0, (r.Length()-r.Position())*int64(r.Channels()))
 	}
 	buf := make([]float32, r.dec.BufferSize())
-	var result []float32
 	for {
 		n, err := r.Read(buf)
 		result = append(result, buf[:n]...)

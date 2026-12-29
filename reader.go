@@ -13,11 +13,13 @@ type Reader struct {
 	dec vorbis.Decoder
 
 	position       int64
+	linkOffset     int64
 	buffer         []float32
 	originalBuffer []float32
 	toSkip         int
 
 	length int64
+	eof    bool
 }
 
 // NewReader creates a new Reader.
@@ -43,17 +45,28 @@ func (r *Reader) init() error {
 		r.r.seeker.Seek(0, io.SeekStart)
 	}
 
-	// read headers
+	return r.initStream(nil)
+}
+
+func (r *Reader) initStream(firstPacket []byte) error {
+	var dec vorbis.Decoder
 	for i := 0; i < 3; i++ {
-		packet, err := r.r.NextPacket()
-		if err != nil {
-			return noEOF(err)
+		var packet []byte
+		var err error
+		if i == 0 && firstPacket != nil {
+			packet = firstPacket
+		} else {
+			packet, err = r.r.NextPacket()
+			if err != nil {
+				return noEOF(err)
+			}
 		}
-		err = r.dec.ReadHeader(packet)
+		err = dec.ReadHeader(packet)
 		if err != nil {
 			return err
 		}
 	}
+	r.dec = dec
 	r.originalBuffer = make([]float32, r.dec.BufferSize())
 
 	// read the first two packets, because the data might not start at position zero, see:
@@ -62,15 +75,37 @@ func (r *Reader) init() error {
 	if err != nil {
 		return err
 	}
-	if r.r.packetIndex == r.r.currentPage.packetCount {
-		offset := r.r.currentPage.AbsoluteGranulePosition - r.position
+	if !r.r.lastPacket && r.r.packetIndex == r.r.currentPage.packetCount {
+		linkPos := r.position - r.linkOffset
+		offset := r.r.currentPage.AbsoluteGranulePosition - linkPos
 		if offset < 0 {
-			r.buffer = r.buffer[-offset:]
+			trim := int(-offset) * r.Channels()
+			if trim > len(r.buffer) {
+				trim = len(r.buffer)
+			}
+			r.buffer = r.buffer[trim:]
 		}
-		r.position = r.r.currentPage.AbsoluteGranulePosition
+		r.position = r.linkOffset + r.r.currentPage.AbsoluteGranulePosition
 	}
 
 	return nil
+}
+
+func (r *Reader) nextStream() error {
+	r.r.lastPacket = false
+	packet, err := r.r.NextPacket()
+	if err == io.EOF {
+		r.eof = true
+		r.r.lastPacket = true
+		r.length = r.position
+		return io.EOF
+	}
+	if err != nil {
+		return err
+	}
+	r.linkOffset = r.position
+	r.buffer = nil
+	return r.initStream(packet)
 }
 
 // SampleRate returns the sample rate of the vorbis stream.
@@ -102,11 +137,14 @@ func (r *Reader) SetPosition(pos int64) error {
 		return errors.New("oggvorbis: reader is not seekable")
 	}
 	r.buffer = nil
+	r.linkOffset = 0
 	if pos >= r.length {
 		r.r.lastPacket = true
+		r.eof = true
 		r.position = r.length
 		return nil
 	}
+	r.eof = false
 	start, err := r.r.SeekPageBefore(pos)
 	if err != nil {
 		return err
@@ -126,7 +164,7 @@ func (r *Reader) SetPosition(pos int64) error {
 //
 // The number of values produced will always be a multiple of Channels().
 func (r *Reader) Read(p []float32) (int, error) {
-	if r.r.lastPacket && len(r.buffer) == 0 {
+	if r.eof && len(r.buffer) == 0 {
 		return 0, io.EOF
 	}
 	if len(p) == 0 {
@@ -151,6 +189,17 @@ func (r *Reader) Read(p []float32) (int, error) {
 		p = p[n:]
 	}
 	for len(p) >= len(r.originalBuffer) {
+		if r.r.lastPacket {
+			err = r.nextStream()
+			if err != nil {
+				goto end
+			}
+			n := copy(p, r.buffer)
+			r.buffer = r.buffer[n:]
+			total += n
+			p = p[n:]
+			continue
+		}
 		var n int
 		n, err = r.read(p)
 		total += n
@@ -160,7 +209,11 @@ func (r *Reader) Read(p []float32) (int, error) {
 		p = p[n:]
 	}
 	if total == 0 {
-		err = r.fillBuffer()
+		if r.r.lastPacket {
+			err = r.nextStream()
+		} else {
+			err = r.fillBuffer()
+		}
 		if err != nil {
 			goto end
 		}
@@ -204,11 +257,15 @@ func (r *Reader) read(p []float32) (int, error) {
 		return n, err
 	}
 	if r.r.lastPacket {
-		discard := int(r.position-r.r.currentPage.AbsoluteGranulePosition) * r.Channels()
+		linkPos := r.position - r.linkOffset
+		discard := int(linkPos-r.r.currentPage.AbsoluteGranulePosition) * r.Channels()
 		if discard > 0 {
+			if discard > n {
+				discard = n
+			}
 			n -= discard
 		}
-		r.position = r.r.currentPage.AbsoluteGranulePosition
+		r.position = r.linkOffset + r.r.currentPage.AbsoluteGranulePosition
 		r.length = r.position
 	}
 	return n, nil

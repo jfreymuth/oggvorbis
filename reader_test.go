@@ -204,3 +204,76 @@ func compare(t *testing.T, a, e []float32, tolerance float32) {
 func equal(a, b, tolerance float32) bool {
 	return (a > b && a-b < tolerance) || b-a < tolerance
 }
+
+func TestReadChainedStreams(t *testing.T) {
+	oggBytes, err := os.ReadFile("testdata/test.ogg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.Open("testdata/test.raw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+
+	rawSize, _ := raw.Seek(0, io.SeekEnd)
+	raw.Seek(0, io.SeekStart)
+	singleRaw := make([]float32, rawSize/4)
+	if err := binary.Read(raw, binary.LittleEndian, singleRaw); err != nil {
+		t.Fatal(err)
+	}
+
+	chainedOgg := append(append([]byte{}, oggBytes...), oggBytes...)
+	expectedRaw := append(append([]float32{}, singleRaw...), singleRaw...)
+
+	// 1. Seekable reader via ReadAll (large buffer path)
+	dec, _, err := oggvorbis.ReadAll(bytes.NewReader(chainedOgg))
+	if err != nil {
+		t.Fatalf("ReadAll on chained seekable stream failed: %v", err)
+	}
+	compare(t, dec, expectedRaw, 0.00002)
+
+	// 2. Non-seekable reader via ReadAll
+	decNonSeek, _, err := oggvorbis.ReadAll(reader{bytes.NewReader(chainedOgg)})
+	if err != nil {
+		t.Fatalf("ReadAll on chained non-seekable stream failed: %v", err)
+	}
+	compare(t, decNonSeek, expectedRaw, 0.00002)
+
+	// 3. Small buffer Read loop (smaller than originalBuffer)
+	r, err := oggvorbis.NewReader(bytes.NewReader(chainedOgg))
+	if err != nil {
+		t.Fatalf("NewReader failed: %v", err)
+	}
+	var smallOut []float32
+	buf := make([]float32, 128*r.Channels())
+	for {
+		n, err := r.Read(buf)
+		smallOut = append(smallOut, buf[:n]...)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("small-buffer Read on chained stream failed: %v", err)
+		}
+	}
+	compare(t, smallOut, expectedRaw, 0.00002)
+	// 4. 4096-frame Read loop (exact issue #15 reproducer pattern)
+	r2, err := oggvorbis.NewReader(bytes.NewReader(chainedOgg))
+	if err != nil {
+		t.Fatalf("NewReader failed: %v", err)
+	}
+	var chunkOut []float32
+	chunkBuf := make([]float32, 4096*r2.Channels())
+	for {
+		n, err := r2.Read(chunkBuf)
+		chunkOut = append(chunkOut, chunkBuf[:n]...)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("4096-frame Read on chained stream failed: %v", err)
+		}
+	}
+	compare(t, chunkOut, expectedRaw, 0.00002)
+}
